@@ -11,6 +11,16 @@ const showHealthCheckCredit = ref(false);
 const isSubmitting = ref(false);
 const submitError = ref('');
 
+// Tracked-referral-link attribution: when the apply URL has ?ref=<clientId>,
+// we remember the id and (on load) look up the referring client's business
+// name so the applicant sees a reassuring "Referred by {Name}" badge instead
+// of an opaque hex. An unknown or malformed ref is silently dropped — a
+// broken link must never cost the applicant a submission.
+const refClientId = ref<string | null>(
+  typeof route.query.ref === 'string' ? route.query.ref.trim().toLowerCase() : null,
+);
+const referrerBusinessName = ref<string | null>(null);
+
 const formData = reactive<ApplicationFormData>({
   organizationName: '',
   contactName: '',
@@ -60,6 +70,29 @@ onMounted(async () => {
       console.error('Error loading prospect:', error);
     }
   }
+
+  // Resolve the referral-link badge if a valid-shaped ?ref= is present.
+  // Unknown ids come back 404 and we quietly clear the client id too, so
+  // the submit payload doesn't carry a value the backend already rejected.
+  if (refClientId.value && /^[0-9a-f]{32}$/.test(refClientId.value)) {
+    try {
+      const response = await fetch(
+        `/.netlify/functions/get-referrer-name?clientId=${refClientId.value}`,
+      );
+      if (response.ok) {
+        const { businessName } = await response.json();
+        referrerBusinessName.value = businessName || null;
+      } else {
+        refClientId.value = null;
+      }
+    } catch (error) {
+      console.error('Error resolving referrer:', error);
+      refClientId.value = null;
+    }
+  } else if (refClientId.value) {
+    // Malformed shape — drop it before it reaches the submit payload.
+    refClientId.value = null;
+  }
 });
 
 function normalizeUrl() {
@@ -80,6 +113,7 @@ async function submitApplication() {
       body: JSON.stringify({
         ...formData,
         prospectId: prospectId.value,
+        referrerClientId: refClientId.value,
         pws_confirm: formData.pwsConfirm,
         form_loaded_at: formLoadedAt,
       }),
@@ -123,6 +157,21 @@ async function submitApplication() {
           <p class="font-semibold text-secondary">Health Check Credit Applied</p>
           <p class="text-text-secondary text-sm mt-1">
             Your $49 health check investment will be credited toward your first project if accepted.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Referral attribution badge (shown only when ?ref= resolved to a real client) -->
+    <div v-if="referrerBusinessName" class="bg-surface border border-accent rounded-lg p-4 mb-8">
+      <div class="flex items-start">
+        <svg class="w-5 h-5 text-accent mt-0.5 mr-3 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+          <path d="M13 6a3 3 0 11-6 0 3 3 0 016 0zM18 8a2 2 0 11-4 0 2 2 0 014 0zM14 15a4 4 0 00-8 0v3h8v-3zM6 8a2 2 0 11-4 0 2 2 0 014 0zM16 18v-3a5.972 5.972 0 00-.75-2.906A3.005 3.005 0 0119 15v3h-3zM4.75 12.094A5.973 5.973 0 004 15v3H1v-3a3 3 0 013.75-2.906z"/>
+        </svg>
+        <div>
+          <p class="font-semibold text-accent">Referred by {{ referrerBusinessName }}</p>
+          <p class="text-text-secondary text-sm mt-1">
+            They thought we'd be a good fit for you. Welcome.
           </p>
         </div>
       </div>

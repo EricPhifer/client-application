@@ -31,6 +31,11 @@ interface ApplicationData {
   industry: string;
   referralSource?: string;
   referralDetail?: string;
+  // Tracked referral link: 32-char lowercase hex matching clients.id.
+  // Present when the applicant arrived via a `?ref=<clientId>` URL built
+  // from an existing client's "Your referral link" card. Unknown or
+  // malformed values are treated as absent (never block submission).
+  referrerClientId?: string;
   pws_confirm?: string;
   form_loaded_at?: number;
 }
@@ -206,6 +211,28 @@ export const handler: Handler = async (event) => {
     // Perform auto-assessment
     const autoAssessment = performAutoAssessment(formData);
 
+    // Resolve the referral-link attribution. Shape check first (cheap),
+    // then a single existence check against clients. An unknown or
+    // malformed id becomes null — a broken ref must never cost a
+    // submission (the applicant has no way to know their link rotted).
+    let resolvedReferrerId: string | null = null;
+    const rawRef = typeof formData.referrerClientId === 'string'
+      ? formData.referrerClientId.trim().toLowerCase()
+      : '';
+    if (/^[0-9a-f]{32}$/.test(rawRef)) {
+      try {
+        const refLookup = await turso.execute({
+          sql: 'SELECT id FROM clients WHERE id = ? LIMIT 1',
+          args: [rawRef],
+        });
+        if (refLookup.rows.length > 0) {
+          resolvedReferrerId = rawRef;
+        }
+      } catch (refErr) {
+        console.error('[Submit Application] Referrer lookup failed (continuing without attribution):', refErr);
+      }
+    }
+
     // Insert application into database
     await turso.execute({
       sql: `INSERT INTO applications (
@@ -215,10 +242,10 @@ export const handler: Handler = async (event) => {
         organization_type, other_org_type, situation, project_description,
         budget_range, timeline, previous_designer,
         mission_statement, community_impact, impact_categories, other_impact, industry,
-        referral_source, referral_detail,
+        referral_source, referral_detail, referrer_client_id,
         status, auto_assessment,
         ip_address, user_agent
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         applicationId, now, now,
         formData.prospectId || null,
@@ -230,7 +257,7 @@ export const handler: Handler = async (event) => {
         formData.missionStatement, formData.communityImpact,
         JSON.stringify(formData.impactCategories), formData.otherImpact || null,
         formData.industry,
-        formData.referralSource || null, formData.referralDetail || null,
+        formData.referralSource || null, formData.referralDetail || null, resolvedReferrerId,
         'pending', JSON.stringify(autoAssessment),
         event.headers['x-forwarded-for'] || event.headers['client-ip'] || null,
         event.headers['user-agent'] || null,
