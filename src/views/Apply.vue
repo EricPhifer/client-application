@@ -82,6 +82,14 @@ onMounted(async () => {
       if (response.ok) {
         const { businessName } = await response.json();
         referrerBusinessName.value = businessName || null;
+        // Pre-fill the "How did you hear about us?" question so the applicant
+        // doesn't restate what the tracked link already tells us. Still editable
+        // (they might have been told about us by a different person at the same
+        // org, or want to add more detail).
+        if (businessName) {
+          formData.referralSource = 'referral';
+          formData.referralDetail = businessName;
+        }
       } else {
         refClientId.value = null;
       }
