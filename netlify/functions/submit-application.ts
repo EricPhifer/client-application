@@ -1,7 +1,6 @@
 import type { Handler } from '@netlify/functions';
 import { createClient } from '@libsql/client/web';
 import { nanoid } from 'nanoid';
-import { addAweberTags } from './utils/aweber-tags';
 
 const turso = createClient({
   url: process.env.TURSO_DATABASE_URL!,
@@ -295,14 +294,8 @@ export const handler: Handler = async (event) => {
       console.error('[Submit Application] Failed to update client status (continuing):', clientErr)
     }
 
-    // Tag in AWeber — adds application-submitted, removes lead-captured
-    try {
-      await addAweberTags(formData.email, ['application-submitted'], formData.contactName)
-    } catch (aweberErr) {
-      console.error('[Submit Application] Failed to update AWeber tags (continuing):', aweberErr)
-    }
-
-    // Notify Client Dashboard for push notifications
+    // Notify Client Dashboard — it sends the push/email alert AND applies the
+    // AWeber prospect-applied stage (all AWeber tagging lives in the dashboard).
     try {
       const webhookSecret = process.env.APPLICATION_WEBHOOK_SECRET
       if (!webhookSecret) {
